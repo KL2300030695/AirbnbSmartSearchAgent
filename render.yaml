@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: airbnb-smart-search
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false # You will input your key in the Render UI during creation
+      - key: LLM_TYPE
+        value: gemini
+      - key: DATA_PATH
+        value: list_sample.csv # Recommended default for low-memory free tier, can be changed to list.csv
+      - key: PYTHONIOENCODING
+        value: utf-8

@@ -437,54 +437,106 @@ async def shortlist_get(
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat_endpoint(body: ChatRequest):
-    """Simple chat endpoint backed by local Ollama.
-
-    Uses model from request or environment variable LLM_MODEL (default 'llama3.2:3b').
-    Requires Ollama to be running locally (default host/port).
+    """Chat endpoint backed by Gemini or Ollama.
+    
+    If GEMINI_API_KEY is present or LLM_TYPE is set to 'gemini', uses Gemini.
+    Otherwise, falls back to local Ollama.
     """
     try:
-        import requests
-        model = (body.model or os.getenv("LLM_MODEL") or "llama3.2:3b").strip()
-        # Safety: restrict roles
-        msgs = []
-        for m in body.messages:
-            role = m.role if m.role in ("system", "user", "assistant") else "user"
-            msgs.append({"role": role, "content": m.content})
-
-        # Ensure a concise assistant behavior by prepending a light system prompt if none provided
-        has_system = any(m["role"] == "system" for m in msgs)
-        if not has_system:
-            msgs.insert(0, {
-                "role": "system",
-                "content": (
+        gemini_key = os.getenv("GEMINI_API_KEY")
+        llm_type = os.getenv("LLM_TYPE", "").lower()
+        
+        if llm_type == "gemini" or (not llm_type and gemini_key):
+            import google.generativeai as genai
+            if not gemini_key:
+                raise HTTPException(status_code=400, detail="GEMINI_API_KEY is required for Gemini chat")
+                
+            genai.configure(api_key=gemini_key)
+            
+            system_instruction = None
+            contents = []
+            
+            # Map roles: system instructions go to constructor, others to contents
+            for m in body.messages:
+                role = m.role if m.role in ("system", "user", "assistant") else "user"
+                if role == "system":
+                    system_instruction = m.content
+                else:
+                    gemini_role = "user" if role == "user" else "model"
+                    contents.append({"role": gemini_role, "parts": [m.content]})
+            
+            if not system_instruction:
+                system_instruction = (
                     "You are a concise travel search assistant for workspace-friendly stays. "
                     "Greet briefly. When users ask about stays, acknowledge and be succinct."
                 )
-            })
-
-        payload = {
-            "model": model,
-            "messages": msgs,
-            # Keep defaults sensible; adjust as needed
-            "stream": False,
-        }
-        resp = requests.post(
-            "http://localhost:11434/api/chat",
-            json=payload,
-            timeout=60
-        )
-        if resp.status_code != 200:
-            raise HTTPException(status_code=502, detail=f"Ollama error: HTTP {resp.status_code}")
-        data = resp.json()
-        message = (data.get("message") or {}).get("content") or ""
-        if not message:
-            # Some variants may return accumulated responses, try 'content' directly
-            message = data.get("content") or ""
-        return ChatResponse(content=message.strip())
+                
+            gemini_model_name = os.getenv("GEMINI_MODEL") or "gemini-2.0-flash"
+            if body.model and "gemini" in body.model.lower():
+                gemini_model_name = body.model
+                
+            model = genai.GenerativeModel(
+                model_name=gemini_model_name,
+                system_instruction=system_instruction
+            )
+            
+            # Run blocking API call in executor to keep event loop responsive
+            loop = asyncio.get_event_loop()
+            response = await loop.run_in_executor(
+                None, 
+                lambda: model.generate_content(
+                    contents,
+                    generation_config={
+                        "temperature": 0.2,
+                        "max_output_tokens": 400
+                    }
+                )
+            )
+            return ChatResponse(content=response.text.strip())
+            
+        else:
+            # Backed by local Ollama
+            import requests
+            model = (body.model or os.getenv("LLM_MODEL") or "llama3.2:3b").strip()
+            # Safety: restrict roles
+            msgs = []
+            for m in body.messages:
+                role = m.role if m.role in ("system", "user", "assistant") else "user"
+                msgs.append({"role": role, "content": m.content})
+    
+            # Ensure a concise assistant behavior by prepending a light system prompt if none provided
+            has_system = any(m["role"] == "system" for m in msgs)
+            if not has_system:
+                msgs.insert(0, {
+                    "role": "system",
+                    "content": (
+                        "You are a concise travel search assistant for workspace-friendly stays. "
+                        "Greet briefly. When users ask about stays, acknowledge and be succinct."
+                    )
+                })
+    
+            payload = {
+                "model": model,
+                "messages": msgs,
+                "stream": False,
+            }
+            resp = requests.post(
+                "http://localhost:11434/api/chat",
+                json=payload,
+                timeout=60
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=502, detail=f"Ollama error: HTTP {resp.status_code}")
+            data = resp.json()
+            message = (data.get("message") or {}).get("content") or ""
+            if not message:
+                message = data.get("content") or ""
+            return ChatResponse(content=message.strip())
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chat failed: {str(e)}")
+
 
 
 def _build_query_from_params(area: str, workspace: bool, wifi: bool, max_grocery_km: float) -> str:

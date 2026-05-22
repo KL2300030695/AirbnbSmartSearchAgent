@@ -111,11 +111,20 @@ class QueryParser:
         """
         try:
             from mcp_server import MCPServer
-            # Use Ollama by default, fallback to OpenAI if API key is provided
-            if self.llm_api_key:
-                mcp = MCPServer(llm_type="openai", api_key=self.llm_api_key)
+            
+            llm_type = os.getenv("LLM_TYPE", "").lower()
+            gemini_key = os.getenv("GEMINI_API_KEY")
+            openai_key = os.getenv("OPENAI_API_KEY") or self.llm_api_key
+            
+            if llm_type == "gemini" or (not llm_type and gemini_key):
+                model = self.llm_model if self.llm_model not in ("llama3.2:3b", "gemma:2b") else None
+                mcp = MCPServer(llm_type="gemini", api_key=gemini_key, model=model)
+            elif llm_type == "openai" or (not llm_type and openai_key):
+                model = self.llm_model if self.llm_model not in ("llama3.2:3b", "gemma:2b") else None
+                mcp = MCPServer(llm_type="openai", api_key=openai_key, model=model)
             else:
                 mcp = MCPServer(llm_type="ollama", model=self.llm_model)
+                
             # Quick timeout for LLM - fallback fast if slow
             result = mcp.parse_query_with_llm(query)
             return result
@@ -123,6 +132,7 @@ class QueryParser:
             # Fast fallback - don't wait for slow LLM
             print(f"LLM parsing skipped ({type(e).__name__}), using fast rule-based parser")
             return self._parse_with_rules(query)
+
     
     def _extract_location(self, query: str) -> Dict:
         """Extract location information from query."""

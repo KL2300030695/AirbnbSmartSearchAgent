@@ -8,6 +8,12 @@ import os
 from typing import Dict, Optional, Any
 from query_parser import QueryParser
 
+try:
+    import google.generativeai as genai
+    HAS_GEMINI = True
+except ImportError:
+    HAS_GEMINI = False
+
 
 class MCPServer:
     """
@@ -15,18 +21,25 @@ class MCPServer:
     Handles communication with LLM services for query parsing.
     """
     
-    def __init__(self, llm_type: str = "ollama", api_key: Optional[str] = None, model: str = "llama3.2:3b"):
+    def __init__(self, llm_type: str = "ollama", api_key: Optional[str] = None, model: Optional[str] = None):
         """
         Initialize MCP server.
         
         Args:
-            llm_type: Type of LLM service ('openai', 'local', 'ollama')
+            llm_type: Type of LLM service ('openai', 'local', 'ollama', 'gemini')
             api_key: API key for hosted services
-            model: Model name for Ollama (default: llama3.2:3b)
+            model: Model name (default: provider specific default)
         """
         self.llm_type = llm_type
-        self.api_key = api_key or os.getenv('OPENAI_API_KEY')
-        self.model = model
+        if llm_type == "gemini":
+            self.api_key = api_key or os.getenv('GEMINI_API_KEY')
+            self.model = model or os.getenv('GEMINI_MODEL') or "gemini-2.0-flash"
+        elif llm_type == "openai":
+            self.api_key = api_key or os.getenv('OPENAI_API_KEY')
+            self.model = model or "gpt-4o-mini"
+        else:
+            self.api_key = api_key or os.getenv('OPENAI_API_KEY')
+            self.model = model or "llama3.2:3b"
     
     def parse_query_with_llm(self, query: str) -> Dict[str, Any]:
         """
@@ -40,6 +53,8 @@ class MCPServer:
         """
         if self.llm_type == "openai" and self.api_key:
             return self._parse_with_openai(query)
+        elif self.llm_type == "gemini" and self.api_key:
+            return self._parse_with_gemini(query)
         elif self.llm_type == "ollama":
             return self._parse_with_ollama(query, model=self.model)
         elif self.llm_type == "local":
@@ -48,6 +63,42 @@ class MCPServer:
             # Fallback to rule-based
             parser = QueryParser(use_llm=False)
             return parser.parse_query(query)
+
+    def _parse_with_gemini(self, query: str) -> Dict[str, Any]:
+        """Parse query using Gemini API with structured JSON output."""
+        try:
+            if not HAS_GEMINI:
+                raise ImportError("google-generativeai package is not installed")
+            if not self.api_key:
+                raise ValueError("GEMINI_API_KEY is not set")
+                
+            genai.configure(api_key=self.api_key)
+            prompt = self._create_parsing_prompt(query)
+            system_prompt = self._get_system_prompt()
+            
+            # Using GenerativeModel with system_instruction and json mode
+            model = genai.GenerativeModel(
+                model_name=self.model,
+                system_instruction=system_prompt
+            )
+            
+            response = model.generate_content(
+                prompt,
+                generation_config={
+                    "response_mime_type": "application/json",
+                    "temperature": 0.2,
+                    "max_output_tokens": 300
+                }
+            )
+            
+            result = json.loads(response.text)
+            return self._format_llm_result(result)
+            
+        except Exception as e:
+            print(f"Warning: Gemini parsing failed ({e}), falling back to rule-based parser")
+            parser = QueryParser(use_llm=False)
+            return parser.parse_query(query)
+
     
     def _parse_with_openai(self, query: str) -> Dict[str, Any]:
         """Parse query using OpenAI API."""

@@ -535,7 +535,24 @@ async def chat_endpoint(body: ChatRequest):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Chat failed: {str(e)}")
+        error_msg = str(e)
+        print(f"Chat endpoint error: {error_msg}")
+        is_quota = "quota" in error_msg.lower() or "429" in error_msg or "rate limit" in error_msg.lower()
+        if is_quota:
+            msg = (
+                "🤖 **Gemini API Quota Exceeded (429)**\n\n"
+                "I apologize, but the Gemini LLM quota for the provided API key has been exceeded or billing is not enabled. "
+                "However, my search engine is fully functional! You can search by typing queries (e.g., *'Westminster'*) "
+                "or using the filters on the left panel."
+            )
+        else:
+            msg = (
+                "⚠️ **Chat Service Temporarily Offline**\n\n"
+                "I couldn't reach the Gemini API or local Ollama service. "
+                "However, the search engine is fully functional! You can search by typing queries (e.g., *'Westminster'*) "
+                "or using the filters on the left panel."
+            )
+        return ChatResponse(content=msg)
 
 
 

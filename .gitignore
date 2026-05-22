@@ -28,7 +28,7 @@ data/*.csv
 data/*.json
 !data/.gitkeep
 list.csv
-list_sample.csv
+# list_sample.csv
 
 # Environment
 .env

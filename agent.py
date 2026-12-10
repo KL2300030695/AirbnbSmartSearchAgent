@@ -99,11 +99,9 @@ class AirbnbSearchAgent:
         
         # Search the complete dataset instead of arbitrary CSV row prefixes.
         
-        if location_filter and location_filter.get('area'):
-            area = location_filter['area'].lower()
-            # A city-level London search should include all London listings.
-            if area == 'london':
-                location_filter = None
+        if location_filter and location_filter.get('area', '').lower() == 'london':
+            # All dataset rows represent London: skip the city-name text filter.
+            location_filter = None
         if location_filter and location_filter.get('area'):
             area = location_filter['area'].lower()
             # Initialize mask with same index as DataFrame

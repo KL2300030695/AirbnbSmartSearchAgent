@@ -170,11 +170,11 @@ class WorkspaceScorer:
         
         # Base score from features
         if criteria.get('wifi_quality', 0) > 0:
-            wifi_col = df.get('has_wifi', pd.Series([False] * len(df)))
+            wifi_col = df.get('has_wifi', pd.Series(False, index=df.index))
             df['workspace_score'] += wifi_col.astype(float) * criteria['wifi_quality']
         if criteria.get('quiet_workspace', 0) > 0:
             workspace_col = df.get('has_workspace', pd.Series([False] * len(df)))
-            room_type_col = df.get('room_type', pd.Series([''] * len(df)))
+            room_type_col = df.get('room_type', pd.Series('', index=df.index))
             quiet_score = workspace_col.astype(float) * 0.5
             quiet_score += (room_type_col.astype(str).str.lower().str.contains('entire', na=False).astype(float) * 0.5)
             df['workspace_score'] += quiet_score * criteria['quiet_workspace']
@@ -190,15 +190,8 @@ class WorkspaceScorer:
         # Normalize scores to 0-1 range first
         raw_scores = pd.to_numeric(df['workspace_score'], errors='coerce').fillna(0).clip(0, 1)
 
-        # Stretch distribution per-query using min-max scaling for better visual spread
-        s_min = float(raw_scores.min()) if len(raw_scores) else 0.0
-        s_max = float(raw_scores.max()) if len(raw_scores) else 1.0
-        if s_max > s_min:
-            scaled = (raw_scores - s_min) / (s_max - s_min)
-            df['workspace_score'] = scaled.clip(0, 1)
-        else:
-            # All scores identical; keep as-is
-            df['workspace_score'] = raw_scores
+        # Preserve absolute scores so candidate batches remain comparable.
+        df['workspace_score'] = raw_scores
         
         # Sort by workspace score
         df = df.sort_values('workspace_score', ascending=False)
@@ -223,7 +216,7 @@ class WorkspaceScorer:
         # Check in name, neighborhood, or description columns
         for col in ['name', 'neighbourhood', 'neighbourhood_cleansed', 'neighborhood', 'description']:
             if col in df.columns:
-                mask |= df[col].astype(str).str.lower().str.contains(area, na=False)
+                mask |= df[col].astype(str).str.lower().str.contains(area, na=False, regex=False)
         
         # If max_distance is specified, filter by distance from area center
         if 'max_distance_km' in location_filter and 'area_center' in location_filter:
@@ -242,7 +235,5 @@ class WorkspaceScorer:
             mask |= distances <= location_filter['max_distance_km']
         
         # Use .loc for proper indexing
-        if mask.any():
-            return df.loc[mask].copy()
-        return df
+        return df.loc[mask].copy()
 

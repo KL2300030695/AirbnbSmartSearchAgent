@@ -187,6 +187,16 @@ class WorkspaceScorer:
             grocery_score = df.get('grocery_proximity_score', pd.Series(0.5, index=df.index))
             df['workspace_score'] += pd.to_numeric(grocery_score, errors='coerce').fillna(0.5) * criteria['grocery_proximity']
         
+        # When no specific features are requested, apply a useful default
+        # instead of assigning every listing a zero score.
+        if not any(float(criteria.get(key) or 0) > 0 for key in
+                   ('wifi_quality', 'quiet_workspace', 'metro_proximity', 'grocery_proximity')):
+            wifi = df.get('has_wifi', pd.Series(False, index=df.index)).fillna(False).astype(float)
+            workspace = df.get('has_workspace', pd.Series(False, index=df.index)).fillna(False).astype(float)
+            room = df.get('room_type', pd.Series('', index=df.index))
+            entire = room.astype(str).str.contains('entire', case=False, na=False).astype(float)
+            df['workspace_score'] = 0.3 + 0.3 * wifi + 0.2 * workspace + 0.2 * entire
+
         # Normalize scores to 0-1 range first
         raw_scores = pd.to_numeric(df['workspace_score'], errors='coerce').fillna(0).clip(0, 1)
 

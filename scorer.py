@@ -173,7 +173,7 @@ class WorkspaceScorer:
             wifi_col = df.get('has_wifi', pd.Series(False, index=df.index))
             df['workspace_score'] += wifi_col.astype(float) * criteria['wifi_quality']
         if criteria.get('quiet_workspace', 0) > 0:
-            workspace_col = df.get('has_workspace', pd.Series([False] * len(df)))
+            workspace_col = df.get('has_workspace', pd.Series(False, index=df.index))
             room_type_col = df.get('room_type', pd.Series('', index=df.index))
             quiet_score = workspace_col.astype(float) * 0.5
             quiet_score += (room_type_col.astype(str).str.lower().str.contains('entire', na=False).astype(float) * 0.5)

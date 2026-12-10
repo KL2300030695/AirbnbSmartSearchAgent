@@ -229,8 +229,10 @@ def image_proxy(url: str = Query(..., description="External image URL to proxy")
         if not content:
             return Response(status_code=204)
 
-        # Determine content type: header first, then extension
-        content_type = (resp.headers.get("Content-Type") or "").lower()
+        # Only serve responses explicitly identified as images.
+        content_type = (resp.headers.get("Content-Type") or "").split(';')[0].strip().lower()
+        if not content_type.startswith('image/'):
+            return Response(status_code=204)
         if "image" not in content_type:
             ul = url.lower()
             if ul.endswith((".png")):

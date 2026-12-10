@@ -124,7 +124,7 @@ def get_agent() -> AirbnbSearchAgent:
     if agent is None and not initializing:
         initializing = True
         try:
-            data_path = os.getenv("DATA_PATH", "list.csv")
+            data_path = os.getenv("DATA_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "list_sample.csv")
             use_llm = os.getenv("USE_LLM", "true").lower() == "true"
             # Use more capable model for Software 3.0 - defaults to llama3.2:3b (better than gemma:2b)
             llm_model = os.getenv("LLM_MODEL", "llama3.2:3b")
@@ -270,7 +270,7 @@ async def startup_event():
     async def init_agent():
         try:
             print("Starting background agent initialization...")
-            get_agent()
+            await asyncio.to_thread(get_agent)
             print("Agent initialized successfully!")
         except Exception as e:
             print(f"Background initialization error: {e}")
@@ -281,23 +281,13 @@ async def startup_event():
 
 @app.get("/health", response_model=HealthResponse)
 async def health():
-    """Health check endpoint."""
-    try:
-        agent = get_agent()
-        return HealthResponse(
-            status="healthy",
-            message="Airbnb Smart Search Agent API is running",
-            data_loaded=True,
-            listings_count=len(agent.listings_df) if agent.listings_df is not None else None
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        return HealthResponse(
-            status="initializing" if initializing else "error",
-            message=f"Agent initialization: {str(e)}" if not initializing else "Agent is initializing...",
-            data_loaded=False
-        )
+    """Report readiness without blocking on dataset initialization."""
+    if agent is not None and agent.listings_df is not None:
+        return HealthResponse(status="healthy", message="API is running",
+                              data_loaded=True, listings_count=len(agent.listings_df))
+    return HealthResponse(status="initializing" if not initialization_error else "error",
+                          message="Loading listings" if not initialization_error else "Dataset initialization failed; check server logs",
+                          data_loaded=False)
 
 
 @app.post("/search", response_model=SearchResponse)

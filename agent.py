@@ -11,6 +11,16 @@ from scorer import WorkspaceScorer
 from distance_calculator import DistanceCalculator, LONDON_METRO_STATIONS, LONDON_GROCERY_STORES
 
 
+def _json_safe(value):
+    """Convert NumPy scalars and missing values into JSON-safe primitives."""
+    import numpy as np
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
 class AirbnbSearchAgent:
     """Main agent for intelligent Airbnb search."""
     
@@ -87,15 +97,7 @@ class AirbnbSearchAgent:
         # Optimize: Apply location filter first to reduce dataset size
         listings_to_process = self.listings_df.copy()
         
-        # Quick pre-filter: Limit to first 2k listings in quick mode for much faster speed
-        if quick_mode and len(listings_to_process) > 2000:
-            listings_to_process = listings_to_process.head(2000).copy()
-            print(f"Quick mode: Using first 2,000 listings for faster search")
-        
-        # For non-quick mode, still limit to reasonable size but calculate distances
-        if not quick_mode and len(listings_to_process) > 5000:
-            listings_to_process = listings_to_process.head(5000).copy()
-            print(f"Processing first 5,000 listings for distance calculations (out of {len(self.listings_df)})")
+        # Search the complete dataset instead of arbitrary CSV row prefixes.
         
         if location_filter and location_filter.get('area'):
             area = location_filter['area'].lower()
@@ -120,12 +122,8 @@ class AirbnbSearchAgent:
                     # Combine with location filter (both should match)
                     mask = mask & property_mask
             
-            if mask.any():
-                # Use .loc for proper indexing
-                listings_to_process = listings_to_process.loc[mask].copy()
-                print(f"Location filter (area: {area}) reduced dataset to {len(listings_to_process)} listings")
-            else:
-                print(f"Warning: No listings found matching area '{area}'. Searching all listings...")
+            listings_to_process = listings_to_process.loc[mask].copy()
+            print(f"Location filter (area: {area}) reduced dataset to {len(listings_to_process)} listings")
         
         # Calculate proximity scores (optimized approach)
         if quick_mode:
@@ -156,7 +154,7 @@ class AirbnbSearchAgent:
                     print(f"Wi-Fi filter: {len(listings_quick)} listings with Wi-Fi")
             if criteria.get('quiet_workspace', 0) > 0.2:
                 room_type_mask = listings_quick['room_type'].astype(str).str.lower().str.contains('entire', na=False)
-                workspace_mask = listings_quick.get('has_workspace', pd.Series([False] * len(listings_quick))) == True
+                workspace_mask = listings_quick.get('has_workspace', pd.Series(False, index=listings_quick.index)) == True
                 quiet_mask = room_type_mask | workspace_mask
                 if quiet_mask.any():
                     listings_quick = listings_quick.loc[quiet_mask].copy()
@@ -190,9 +188,9 @@ class AirbnbSearchAgent:
             rest_without_distances['grocery_distance_km'] = None
             rest_without_distances['nearest_grocery'] = None
             
-            # Final combined ranking (top with distances will naturally rank higher)
+            # Re-rank all candidates on one comparable score scale.
             listings_with_proximity = pd.concat([final_ranked, rest_without_distances], ignore_index=False)
-            listings_with_proximity = listings_with_proximity.sort_values('workspace_score', ascending=False)
+            listings_with_proximity = self.scorer.rank_listings(listings_with_proximity, criteria, location_filter)
         
         # Rank listings (already done in full mode, or do it now for quick mode)
         if quick_mode:
@@ -208,7 +206,7 @@ class AirbnbSearchAgent:
             if criteria.get('quiet_workspace', 0) > 0.2:
                 # Prefer entire places for quiet workspace
                 room_type_mask = listings_with_proximity['room_type'].astype(str).str.lower().str.contains('entire', na=False)
-                workspace_mask = listings_with_proximity.get('has_workspace', pd.Series([False] * len(listings_with_proximity))) == True
+                workspace_mask = listings_with_proximity.get('has_workspace', pd.Series(False, index=listings_with_proximity.index)) == True
                 # Include listings that are either entire place OR have workspace
                 quiet_mask = room_type_mask | workspace_mask
                 if quiet_mask.any():
@@ -225,7 +223,7 @@ class AirbnbSearchAgent:
             ranked_listings = listings_with_proximity
         
         # Select top K
-        top_listings = ranked_listings.head(top_k)
+        top_listings = ranked_listings.head(max(0, top_k))
         
         # Print summary of results
         print(f"\n{'='*60}")
@@ -302,7 +300,8 @@ class AirbnbSearchAgent:
                             candidates.append(url)
             
             # Try parse 'images' field if present (could be JSON or comma-separated)
-            images_field = row.get('images') or row.get('photos') or row.get('image_urls')
+            images_field = next((value for key in ('images', 'photos', 'image_urls')
+                                 if isinstance((value := row.get(key)), str) and value.strip()), None)
             if pd.notna(images_field) and isinstance(images_field, str):
                 try:
                     import json as _json
@@ -329,22 +328,22 @@ class AirbnbSearchAgent:
         for idx, row in results_df.iterrows():
             picture_url = _extract_image_url(row)
             result = {
-                'id': row.get('id', 'N/A'),
-                'name': row.get('name', 'Unnamed Listing'),
+                'id': _json_safe(row.get('id', 'N/A')),
+                'name': _json_safe(row.get('name', 'Unnamed Listing')),
                 'workspace_score': round(row.get('workspace_score', 0), 3),
                 'location': {
-                    'latitude': row.get('latitude'),
-                    'longitude': row.get('longitude'),
+                    'latitude': _json_safe(row.get('latitude')),
+                    'longitude': _json_safe(row.get('longitude')),
                 },
                 'property_type': row.get('property_type', 'Unknown'),
                 'room_type': row.get('room_type', 'Unknown'),
-                'has_wifi': row.get('has_wifi', False),
-                'has_workspace': row.get('has_workspace', False),
+                'has_wifi': bool(row.get('has_wifi', False)),
+                'has_workspace': bool(row.get('has_workspace', False)),
                 'metro_distance_km': round(row.get('metro_distance_km', float('inf')), 2) if pd.notna(row.get('metro_distance_km')) else None,
                 'nearest_metro': row.get('nearest_metro'),
                 'grocery_distance_km': round(row.get('grocery_distance_km', float('inf')), 2) if pd.notna(row.get('grocery_distance_km')) else None,
                 'nearest_grocery': row.get('nearest_grocery'),
-                'price': row.get('price_numeric'),
+                'price': _json_safe(row.get('price_numeric')),
                 'picture_url': picture_url,
             }
             

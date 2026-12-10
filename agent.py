@@ -101,6 +101,11 @@ class AirbnbSearchAgent:
         
         if location_filter and location_filter.get('area'):
             area = location_filter['area'].lower()
+            # A city-level London search should include all London listings.
+            if area == 'london':
+                location_filter = None
+        if location_filter and location_filter.get('area'):
+            area = location_filter['area'].lower()
             # Initialize mask with same index as DataFrame
             mask = pd.Series(False, index=listings_to_process.index)
             # Search in multiple columns for better location matching
@@ -167,8 +172,8 @@ class AirbnbSearchAgent:
             top_candidates = ranked_quick.head(200)
             print(f"Calculating distances for top {len(top_candidates)} candidates (out of {len(ranked_quick)} ranked)")
             
-            max_metro_dist = constraints.get('max_metro_distance', 2.0)
-            max_grocery_dist = constraints.get('max_grocery_distance', 1.0)
+            max_metro_dist = constraints.get('max_metro_distance') or 2.0
+            max_grocery_dist = constraints.get('max_grocery_distance') or 1.0
             
             top_with_distances = self.distance_calc.calculate_proximity_scores(
                 top_candidates,

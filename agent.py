@@ -305,8 +305,8 @@ class AirbnbSearchAgent:
                             candidates.append(url)
             
             # Try parse 'images' field if present (could be JSON or comma-separated)
-            images_field = next((value for key in ('images', 'photos', 'image_urls')
-                                 if isinstance((value := row.get(key)), str) and value.strip()), None)
+            images_field = next((row.get(key) for key in ('images', 'photos', 'image_urls')
+                                 if isinstance(row.get(key), str) and row.get(key).strip()), None)
             if pd.notna(images_field) and isinstance(images_field, str):
                 try:
                     import json as _json

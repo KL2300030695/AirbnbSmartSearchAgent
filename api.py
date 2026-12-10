@@ -159,11 +159,8 @@ def get_agent() -> AirbnbSearchAgent:
 def image_proxy(url: str = Query(..., description="External image URL to proxy")):
     """Proxy external listing images to avoid hotlink restrictions in the browser.
 
-    Notes:
-    - Only http/https URLs are allowed
-    - Small timeout and user-agent set
-    - Returns 502 for upstream fetch errors
-    - Handles Airbnb CDN URLs with proper headers
+    Only HTTPS requests to approved Airbnb CDN hosts are allowed.
+    Redirects and oversized or non-image responses are rejected.
     """
     try:
         from urllib.parse import urlparse
@@ -205,6 +202,7 @@ def image_proxy(url: str = Query(..., description="External image URL to proxy")
         # Try once, retry once on transient errors
         resp = fetch_once()
         if resp.status_code >= 500:
+            resp.close()
             try:
                 resp = fetch_once()
             except Exception:
@@ -233,18 +231,6 @@ def image_proxy(url: str = Query(..., description="External image URL to proxy")
         content_type = (resp.headers.get("Content-Type") or "").split(';')[0].strip().lower()
         if not content_type.startswith('image/'):
             return Response(status_code=204)
-        if "image" not in content_type:
-            ul = url.lower()
-            if ul.endswith((".png")):
-                content_type = "image/png"
-            elif ul.endswith((".webp")):
-                content_type = "image/webp"
-            elif ul.endswith((".avif")):
-                content_type = "image/avif"
-            elif ul.endswith((".gif")):
-                content_type = "image/gif"
-            else:
-                content_type = "image/jpeg"
 
         return Response(content=content, media_type=content_type)
     except HTTPException:

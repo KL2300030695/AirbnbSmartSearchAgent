@@ -341,10 +341,11 @@ async def search_listings(request: SearchRequest):
             constraints=parsed.get('constraints')
         )
     
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception:
         import traceback
-        error_details = traceback.format_exc()
-        print(f"Search error: {error_details}")
+        print(f"Search error: {traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Search failed. Check server logs.")
 
 

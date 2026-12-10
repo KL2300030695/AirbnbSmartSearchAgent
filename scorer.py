@@ -181,10 +181,10 @@ class WorkspaceScorer:
         
         # Proximity scores (already calculated or defaulted)
         if criteria.get('metro_proximity', 0) > 0:
-            metro_score = df.get('metro_proximity_score', 0.5)
+            metro_score = df.get('metro_proximity_score', pd.Series(0.5, index=df.index))
             df['workspace_score'] += pd.to_numeric(metro_score, errors='coerce').fillna(0.5) * criteria['metro_proximity']
         if criteria.get('grocery_proximity', 0) > 0:
-            grocery_score = df.get('grocery_proximity_score', 0.5)
+            grocery_score = df.get('grocery_proximity_score', pd.Series(0.5, index=df.index))
             df['workspace_score'] += pd.to_numeric(grocery_score, errors='coerce').fillna(0.5) * criteria['grocery_proximity']
         
         # Normalize scores to 0-1 range first

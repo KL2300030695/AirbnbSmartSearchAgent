@@ -247,11 +247,8 @@ def image_proxy(url: str = Query(..., description="External image URL to proxy")
         return Response(content=content, media_type=content_type)
     except HTTPException:
         raise
-    except requests.exceptions.Timeout:
-        # Soft-fail with 204
-        return Response(status_code=204)
     except Exception:
-        # Any other failure: soft-fail with 204
+        # Image failures are intentionally non-fatal to search.
         return Response(status_code=204)
 
 
@@ -326,11 +323,10 @@ async def search_listings(request: SearchRequest):
     try:
         agent = get_agent()
         
-        # Perform search (use quick_mode for faster results)
-        results_df = agent.search(
-            request.query, 
-            top_k=request.top_k,
-            quick_mode=request.quick_mode
+        # Run blocking ranking in a worker so the event loop stays responsive.
+        results_df = await asyncio.to_thread(
+            agent.search, request.query,
+            top_k=request.top_k, quick_mode=request.quick_mode
         )
         
         if len(results_df) == 0:
@@ -344,8 +340,8 @@ async def search_listings(request: SearchRequest):
         # Format results
         formatted_results = agent.format_results(results_df)
         
-        # Get parsed query info for debugging
-        parsed = agent.query_parser.parse_query(request.query)
+        # Diagnostics use the parser output; no second LLM request required when disabled.
+        parsed = agent.query_parser._parse_with_rules(request.query)
         
         return SearchResponse(
             success=True,
@@ -423,10 +419,9 @@ async def shortlist_post(request: SearchRequest):
     try:
         agent = get_agent()
         quick = False if request.quick_mode is None else request.quick_mode
-        results_df = agent.search(
-            request.query,
-            top_k=request.top_k,
-            quick_mode=quick
+        results_df = await asyncio.to_thread(
+            agent.search, request.query,
+            top_k=request.top_k, quick_mode=quick
         )
         formatted_results = agent.format_results(results_df)
         compact = _map_to_shortlist(formatted_results)

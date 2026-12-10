@@ -125,11 +125,6 @@ class DistanceCalculator:
         """
         df = listings_df.copy()
         
-        # Limit to reasonable number for performance (but still calculate distances)
-        # Process up to 5000 listings to balance speed and accuracy
-        if len(df) > 5000:
-            print(f"Optimizing: Processing first 5,000 listings for distance calculations (out of {len(df)})")
-            df = df.head(5000).copy()
         
         # Calculate distances using optimized approach
         metro_distances = []
@@ -171,6 +166,9 @@ class DistanceCalculator:
         df['grocery_distance_km'] = grocery_distances
         df['nearest_grocery'] = grocery_names
         
+        if max_metro_distance <= 0 or max_grocery_distance <= 0:
+            raise ValueError('Distance thresholds must be positive')
+
         # Calculate proximity scores using vectorized operations (0-1, higher is better)
         df['metro_proximity_score'] = df['metro_distance_km'].apply(
             lambda d: max(0, 1 - (d / max_metro_distance)) if pd.notna(d) and d <= max_metro_distance else 0

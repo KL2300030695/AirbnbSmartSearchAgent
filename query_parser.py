@@ -150,8 +150,8 @@ class QueryParser:
             'london', 'central london', 'east london', 'west london', 'north london', 'south london'
         ]
         
-        for area in london_areas:
-            if area in query_lower:
+        for area in sorted(london_areas, key=len, reverse=True):
+            if re.search(r'(?<!\w)' + re.escape(area) + r'(?!\w)', query_lower):
                 location['area'] = area
                 break
         
@@ -167,14 +167,12 @@ class QueryParser:
             match = re.search(pattern, query_lower)
             if match:
                 area = match.group(1).strip()
-                # Remove trailing common words and property types
                 area = re.sub(r'\s+(with|and|that|which|apartment|apartments|place|places|listing|listings)$', '', area)
-                # Remove leading articles
                 area = re.sub(r'^(the|a|an)\s+', '', area)
-                if area and len(area) > 2:  # Ensure it's a meaningful area name
+                generic = {'wifi', 'wi-fi', 'workspace', 'internet', 'quiet', 'metro', 'grocery'}
+                if area and len(area) > 2 and area not in generic and not location.get('area'):
                     location['area'] = area.strip()
                     break
-        
         return location
     
     def _extract_constraints(self, query: str) -> Dict:
@@ -202,4 +200,3 @@ class QueryParser:
                 break
         
         return constraints
-

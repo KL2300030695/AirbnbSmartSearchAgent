@@ -62,7 +62,7 @@ def main():
         
         create_sample = input("\nWould you like to create a sample dataset for testing? (y/n): ")
         if create_sample.lower() == 'y':
-            create_sample_data()
+            data_path = create_sample_data()
             print("\n[OK] Sample dataset created! You can now test the agent.")
         else:
             print("\nExiting. Please download the dataset and try again.")
@@ -179,6 +179,7 @@ def create_sample_data():
     df = pd.DataFrame(sample_data)
     df.to_csv("data/listings.csv", index=False)
     print("\n[OK] Created sample dataset with 5 listings")
+    return "data/listings.csv"
 
 
 if __name__ == "__main__":

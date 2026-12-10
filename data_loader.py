@@ -62,7 +62,10 @@ class AirbnbDataLoader:
             raise ValueError(f"Missing required columns: {missing_cols}")
         
         # Filter out listings without coordinates
-        self.df = self.df.dropna(subset=['latitude', 'longitude'])
+        self.df['latitude'] = pd.to_numeric(self.df['latitude'], errors='coerce')
+        self.df['longitude'] = pd.to_numeric(self.df['longitude'], errors='coerce')
+        self.df = self.df.dropna(subset=['latitude', 'longitude']).copy()
+        self.df = self.df.loc[self.df['latitude'].between(-90, 90) & self.df['longitude'].between(-180, 180)].copy()
         
         # Parse amenities if available (optimized)
         print("Preprocessing amenities...")
@@ -74,10 +77,10 @@ class AirbnbDataLoader:
             amenities_str = self.df['amenities'].astype(str).str.lower()
             
             # Extract workspace-related features using vectorized operations
-            self.df['has_wifi'] = amenities_str.str.contains('wifi|internet', case=False, na=False, regex=True)
-            self.df['has_workspace'] = amenities_str.str.contains('workspace|desk|laptop', case=False, na=False, regex=True)
+            self.df['has_wifi'] = amenities_str.str.contains(r'\bwi[ -]?fi\b|\binternet\b', case=False, na=False, regex=True)
+            self.df['has_workspace'] = amenities_str.str.contains(r'workspace|\bdesk\b|laptop', case=False, na=False, regex=True)
         else:
-            self.df['amenities_list'] = [[]] * len(self.df)
+            self.df['amenities_list'] = [[] for _ in range(len(self.df))]
             self.df['has_wifi'] = False
             self.df['has_workspace'] = False
         
@@ -136,7 +139,7 @@ class AirbnbDataLoader:
         if self.df is None:
             self.preprocess()
         
-        listing = self.df[self.df['id'] == listing_id]
+        listing = self.df[self.df['id'].astype(str) == str(listing_id)]
         if len(listing) == 0:
             return None
         

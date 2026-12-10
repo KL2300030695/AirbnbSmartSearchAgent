@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Query, BackgroundTasks, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 import os
 import asyncio
@@ -23,8 +23,8 @@ app = FastAPI(
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=[origin.strip() for origin in os.getenv("CORS_ORIGINS", "*").split(",") if origin.strip()],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -44,8 +44,8 @@ locations_index: List[str] = []
 
 class SearchRequest(BaseModel):
     """Request model for search endpoint."""
-    query: str
-    top_k: Optional[int] = 10
+    query: str = Field(min_length=1, max_length=1000)
+    top_k: int = Field(default=10, ge=1, le=100)
     use_llm: Optional[bool] = True
     quick_mode: Optional[bool] = False
 
@@ -90,8 +90,8 @@ class RecommendRequest(BaseModel):
     area: str
     workspace: bool = True
     wifi: bool = True
-    max_grocery_km: float = 1.0
-    top_k: int = 10
+    max_grocery_km: float = Field(default=1.0, gt=0, le=50)
+    top_k: int = Field(default=10, ge=1, le=100)
     quick_mode: bool = False
 
 
@@ -129,12 +129,14 @@ def get_agent() -> AirbnbSearchAgent:
             # Use more capable model for Software 3.0 - defaults to llama3.2:3b (better than gemma:2b)
             llm_model = os.getenv("LLM_MODEL", "llama3.2:3b")
             
-            agent = AirbnbSearchAgent(
+            candidate = AirbnbSearchAgent(
                 data_path=data_path,
                 use_llm=use_llm,
                 llm_model=llm_model
             )
-            agent.initialize()
+            candidate.initialize()
+            agent = candidate
+            initialization_error = None
             # Build locations index after data is loaded
             try:
                 locations_index = build_locations_index()
@@ -157,18 +159,15 @@ def get_agent() -> AirbnbSearchAgent:
 def image_proxy(url: str = Query(..., description="External image URL to proxy")):
     """Proxy external listing images to avoid hotlink restrictions in the browser.
 
-    Notes:
-    - Only http/https URLs are allowed
-    - Small timeout and user-agent set
-    - Returns 502 for upstream fetch errors
-    - Handles Airbnb CDN URLs with proper headers
+    Only HTTPS requests to approved Airbnb CDN hosts are allowed.
+    Redirects and oversized or non-image responses are rejected.
     """
     try:
         from urllib.parse import urlparse
         import requests
 
         parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
+        if parsed.scheme != "https":
             raise HTTPException(status_code=400, detail="Invalid URL scheme")
 
         # Whitelist known Airbnb CDN hosts
@@ -195,46 +194,49 @@ def image_proxy(url: str = Query(..., description="External image URL to proxy")
             "Pragma": "no-cache",
         }
 
-        timeout_s = 25
+        timeout_s = 8
 
         def fetch_once() -> requests.Response:
-            return requests.get(url, headers=headers, timeout=timeout_s, allow_redirects=True)
+            return requests.get(url, headers=headers, timeout=timeout_s, allow_redirects=False, stream=True)
 
         # Try once, retry once on transient errors
         resp = fetch_once()
         if resp.status_code >= 500:
+            resp.close()
             try:
                 resp = fetch_once()
             except Exception:
                 pass
 
-        if resp.status_code != 200 or not resp.content:
-            # Return 204 to let frontend fallback image kick in silently
+        if resp.status_code != 200:
+            resp.close()
+            return Response(status_code=204)
+        if int(resp.headers.get('Content-Length') or 0) > 5 * 1024 * 1024:
+            resp.close()
+            return Response(status_code=204)
+        parts = []
+        size = 0
+        for chunk in resp.iter_content(chunk_size=65536):
+            size += len(chunk)
+            if size > 5 * 1024 * 1024:
+                resp.close()
+                return Response(status_code=204)
+            parts.append(chunk)
+        resp.close()
+        content = b''.join(parts)
+        if not content:
             return Response(status_code=204)
 
-        # Determine content type: header first, then extension
-        content_type = (resp.headers.get("Content-Type") or "").lower()
-        if "image" not in content_type:
-            ul = url.lower()
-            if ul.endswith((".png")):
-                content_type = "image/png"
-            elif ul.endswith((".webp")):
-                content_type = "image/webp"
-            elif ul.endswith((".avif")):
-                content_type = "image/avif"
-            elif ul.endswith((".gif")):
-                content_type = "image/gif"
-            else:
-                content_type = "image/jpeg"
+        # Only serve responses explicitly identified as images.
+        content_type = (resp.headers.get("Content-Type") or "").split(';')[0].strip().lower()
+        if not content_type.startswith('image/'):
+            return Response(status_code=204)
 
-        return Response(content=resp.content, media_type=content_type)
+        return Response(content=content, media_type=content_type)
     except HTTPException:
         raise
-    except requests.exceptions.Timeout:
-        # Soft-fail with 204
-        return Response(status_code=204)
     except Exception:
-        # Any other failure: soft-fail with 204
+        # Image failures are intentionally non-fatal to search.
         return Response(status_code=204)
 
 
@@ -309,11 +311,10 @@ async def search_listings(request: SearchRequest):
     try:
         agent = get_agent()
         
-        # Perform search (use quick_mode for faster results)
-        results_df = agent.search(
-            request.query, 
-            top_k=request.top_k,
-            quick_mode=request.quick_mode
+        # Run blocking ranking in a worker so the event loop stays responsive.
+        results_df = await asyncio.to_thread(
+            agent.search, request.query,
+            top_k=request.top_k, quick_mode=request.quick_mode
         )
         
         if len(results_df) == 0:
@@ -327,8 +328,8 @@ async def search_listings(request: SearchRequest):
         # Format results
         formatted_results = agent.format_results(results_df)
         
-        # Get parsed query info for debugging
-        parsed = agent.query_parser.parse_query(request.query)
+        # Diagnostics use the parser output; no second LLM request required when disabled.
+        parsed = agent.query_parser._parse_with_rules(request.query)
         
         return SearchResponse(
             success=True,
@@ -340,17 +341,18 @@ async def search_listings(request: SearchRequest):
             constraints=parsed.get('constraints')
         )
     
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception:
         import traceback
-        error_details = traceback.format_exc()
-        print(f"Search error: {error_details}")
-        raise HTTPException(status_code=500, detail=f"Search error: {str(e)}")
+        print(f"Search error: {traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail="Search failed. Check server logs.")
 
 
 @app.get("/search", response_model=SearchResponse)
 async def search_listings_get(
-    query: str = Query(..., description="Natural language search query"),
-    top_k: int = Query(10, description="Number of results to return"),
+    query: str = Query(..., min_length=1, max_length=1000, description="Natural language search query"),
+    top_k: int = Query(10, ge=1, le=100, description="Number of results to return"),
     quick_mode: bool = Query(True, description="Use quick mode for faster results (recommended)")
 ):
     """
@@ -406,10 +408,9 @@ async def shortlist_post(request: SearchRequest):
     try:
         agent = get_agent()
         quick = False if request.quick_mode is None else request.quick_mode
-        results_df = agent.search(
-            request.query,
-            top_k=request.top_k,
-            quick_mode=quick
+        results_df = await asyncio.to_thread(
+            agent.search, request.query,
+            top_k=request.top_k, quick_mode=quick
         )
         formatted_results = agent.format_results(results_df)
         compact = _map_to_shortlist(formatted_results)
@@ -422,13 +423,13 @@ async def shortlist_post(request: SearchRequest):
     except Exception as e:
         import traceback
         print("Shortlist error:", traceback.format_exc())
-        raise HTTPException(status_code=500, detail=f"Shortlist error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Shortlist failed. Check server logs.")
 
 
 @app.get("/shortlist", response_model=ShortlistResponse)
 async def shortlist_get(
-    query: str = Query(..., description="Natural language search query"),
-    top_k: int = Query(10, description="Number of results to return"),
+    query: str = Query(..., min_length=1, max_length=1000, description="Natural language search query"),
+    top_k: int = Query(10, ge=1, le=100, description="Number of results to return"),
     quick_mode: bool = Query(False, description="Use quick mode (skips distance calc)"),
 ):
     request = SearchRequest(query=query, top_k=top_k, quick_mode=quick_mode)
@@ -721,7 +722,7 @@ async def get_listing(listing_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Unable to retrieve listing")
 
 
 if __name__ == "__main__":

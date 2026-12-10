@@ -167,8 +167,12 @@ class QueryParser:
             match = re.search(pattern, query_lower)
             if match:
                 area = match.group(1).strip()
-                area = re.sub(r'\s+(with|and|that|which|apartment|apartments|place|places|listing|listings)
-        
+                area = re.sub(r'\s+(with|and|that|which|apartment|apartments|place|places|listing|listings)$', '', area)
+                area = re.sub(r'^(the|a|an)\s+', '', area)
+                generic = {'wifi', 'wi-fi', 'workspace', 'internet', 'quiet', 'metro', 'grocery'}
+                if area and len(area) > 2 and area not in generic and not location.get('area'):
+                    location['area'] = area.strip()
+                    break
         return location
     
     def _extract_constraints(self, query: str) -> Dict:

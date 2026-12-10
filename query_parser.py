@@ -167,11 +167,42 @@ class QueryParser:
             match = re.search(pattern, query_lower)
             if match:
                 area = match.group(1).strip()
-                # Remove trailing common words and property types
-                area = re.sub(r'\s+(with|and|that|which|apartment|apartments|place|places|listing|listings)$', '', area)
-                # Remove leading articles
+                area = re.sub(r'\s+(with|and|that|which|apartment|apartments|place|places|listing|listings)
+        
+        return location
+    
+    def _extract_constraints(self, query: str) -> Dict:
+        """Extract distance constraints from query."""
+        constraints = {}
+        query_lower = query.lower()
+        
+        # Extract distance (e.g., "within 1 km", "less than 2km")
+        distance_patterns = [
+            r'within\s+(\d+(?:\.\d+)?)\s*km',
+            r'less\s+than\s+(\d+(?:\.\d+)?)\s*km',
+            r'(\d+(?:\.\d+)?)\s*km',
+        ]
+        
+        for pattern in distance_patterns:
+            match = re.search(pattern, query_lower)
+            if match:
+                distance = float(match.group(1))
+                if 'grocery' in query_lower or 'store' in query_lower:
+                    constraints['max_grocery_distance'] = distance
+                elif 'metro' in query_lower or 'bus' in query_lower:
+                    constraints['max_metro_distance'] = distance
+                else:
+                    constraints['max_distance'] = distance
+                break
+        
+        return constraints
+
+, '', area)
                 area = re.sub(r'^(the|a|an)\s+', '', area)
-                if area and len(area) > 2 and not location.get('area'):
+                # Ignore query features accidentally captured as place names.
+                generic = {'wifi', 'wi-fi', 'workspace', 'internet', 'quiet', 'metro', 'grocery',
+                           'an apartment', 'a flat', 'london with wifi'}
+                if area and len(area) > 2 and area not in generic and not location.get('area'):
                     location['area'] = area.strip()
                     break
         

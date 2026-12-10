@@ -150,8 +150,8 @@ class QueryParser:
             'london', 'central london', 'east london', 'west london', 'north london', 'south london'
         ]
         
-        for area in london_areas:
-            if area in query_lower:
+        for area in sorted(london_areas, key=len, reverse=True):
+            if re.search(r'(?<!\w)' + re.escape(area) + r'(?!\w)', query_lower):
                 location['area'] = area
                 break
         
@@ -171,7 +171,7 @@ class QueryParser:
                 area = re.sub(r'\s+(with|and|that|which|apartment|apartments|place|places|listing|listings)$', '', area)
                 # Remove leading articles
                 area = re.sub(r'^(the|a|an)\s+', '', area)
-                if area and len(area) > 2:  # Ensure it's a meaningful area name
+                if area and len(area) > 2 and not location.get('area'):
                     location['area'] = area.strip()
                     break
         

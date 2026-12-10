@@ -67,6 +67,17 @@ class SearchRegressions(unittest.TestCase):
         loader.load_data()
         self.assertEqual(len(loader.preprocess()), 1)
 
+    def test_rule_parser_does_not_treat_amenity_as_area(self):
+        parsed = QueryParser(use_llm=False).parse_query("apartment with wifi")
+        self.assertFalse(parsed["location"].get("area"))
+
+    def test_default_proximity_columns(self):
+        df = self.agent.listings_df.drop(columns=["has_wifi", "has_workspace"]).copy()
+        result = WorkspaceScorer().rank_listings(
+            df, {"metro_proximity": 0.5, "grocery_proximity": 0.5}
+        )
+        self.assertTrue(result["workspace_score"].notna().all())
+
     def test_search_parameters_validated(self):
         client = TestClient(app)
         self.assertEqual(client.post("/search", json={"query": "", "top_k": 10}).status_code, 422)

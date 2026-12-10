@@ -1256,20 +1256,28 @@
                 emptyState.querySelector('p').textContent = 'Pick the filters above and press search to see London listings.';
             }
 
-            fetch(`${API_URL}/health`)
-                .then(response => response.json())
-                .then(data => {
-                    if (!(data.status === 'healthy' || data.data_loaded)) {
-                        const errorDiv = document.getElementById('error');
-                        errorDiv.style.display = 'block';
-                        errorDiv.textContent = 'Server is initializing. Please wait a moment and try again.';
+            async function checkReadiness(attempt = 0) {
+                const errorDiv = document.getElementById('error');
+                try {
+                    const response = await fetch(API_URL + '/health', {cache: 'no-store'});
+                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    const data = await response.json();
+                    if (data.data_loaded) {
+                        if (errorDiv.dataset.readiness === 'true') errorDiv.style.display = 'none';
+                        return;
                     }
-                })
-                .catch(() => {
-                    const errorDiv = document.getElementById('error');
-                    errorDiv.style.display = 'block';
-                    errorDiv.innerHTML = `Cannot connect to server at ${API_URL}. Please make sure the server is running.`;
-                });
+                    errorDiv.textContent = data.status === 'error'
+                        ? 'Server could not load listings. Please try again later.'
+                        : 'Server is warming up. Please wait a moment.';
+                } catch (error) {
+                    errorDiv.textContent = 'Server is temporarily unavailable or waking up. Retrying…';
+                }
+                errorDiv.dataset.readiness = 'true';
+                errorDiv.style.display = 'block';
+                if (attempt < 12) setTimeout(() => checkReadiness(attempt + 1), 5000);
+                else errorDiv.textContent = 'Server is not ready. Refresh the page to retry.';
+            }
+            checkReadiness();
         });
     </script>
 </body>
